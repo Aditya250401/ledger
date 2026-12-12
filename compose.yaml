@@ -1,0 +1,45 @@
+# Two separate Postgres servers:
+#   runtime-db  workflows, the journal and leases (what the workers write)
+#   tool-db     the simulated tool's tables, the ground truth the checker reads
+# They are separate so that restarting the runtime database in a chaos run can
+# never touch the evidence used to judge that run.
+name: ledger
+
+services:
+  runtime-db:
+    image: postgres:19.0
+    environment:
+      POSTGRES_USER: ledger
+      POSTGRES_PASSWORD: ledger
+      POSTGRES_DB: ledger
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - runtime-data:/var/lib/postgresql
+    healthcheck:
+      # Probe over TCP: during first-time initialisation the image runs a
+      # temporary server on the Unix socket only, which must not count as ready.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ledger -d ledger"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
+  tool-db:
+    image: postgres:19.0
+    environment:
+      POSTGRES_USER: ledger
+      POSTGRES_PASSWORD: ledger
+      POSTGRES_DB: toolsim
+    ports:
+      - "127.0.0.1:55433:5432"
+    volumes:
+      - tool-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ledger -d toolsim"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
+volumes:
+  runtime-data:
+  tool-data:
