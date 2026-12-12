@@ -2,21 +2,17 @@ package db_test
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
-	"os"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/Aditya250401/ledger/internal/config"
 	"github.com/Aditya250401/ledger/internal/db"
+	"github.com/Aditya250401/ledger/internal/testutil"
 )
 
 func sqlFiles(files map[string]string) fstest.MapFS {
@@ -61,56 +57,6 @@ func TestLoadMigrations(t *testing.T) {
 	}
 }
 
-// emptyDatabase creates a fresh, empty database on the runtime server for one
-// test and drops it when the test ends.
-func emptyDatabase(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-	adminURL := os.Getenv(config.EnvRuntimeDBURL)
-	if adminURL == "" {
-		t.Skipf("integration test: set %s to run it (make up, then make test)", config.EnvRuntimeDBURL)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	var b [6]byte
-	_, _ = rand.Read(b[:])
-	name := "ledger_t_" + hex.EncodeToString(b[:])
-
-	admin, err := pgx.Connect(ctx, adminURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer admin.Close(ctx)
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
-		t.Fatal(err)
-	}
-
-	cfg, err := pgxpool.ParseConfig(adminURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.ConnConfig.Database = name
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		pool.Close()
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		admin, err := pgx.Connect(ctx, adminURL)
-		if err != nil {
-			t.Errorf("drop %s: %v", name, err)
-			return
-		}
-		defer admin.Close(ctx)
-		if _, err := admin.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)"); err != nil {
-			t.Errorf("drop %s: %v", name, err)
-		}
-	})
-	return pool
-}
-
 func recorded(t *testing.T, pool *pgxpool.Pool) []int64 {
 	t.Helper()
 	rows, err := pool.Query(context.Background(), "SELECT version FROM schema_migrations ORDER BY version")
@@ -134,7 +80,7 @@ func count(t *testing.T, pool *pgxpool.Pool, table string) int {
 }
 
 func TestMigrateTwiceAppliesEachFileOnce(t *testing.T) {
-	pool := emptyDatabase(t)
+	pool := testutil.EmptyDatabase(t)
 	ctx := context.Background()
 	files := sqlFiles(map[string]string{
 		"0001_items.sql": "CREATE TABLE items (id int PRIMARY KEY)",
@@ -166,7 +112,7 @@ func TestMigrateTwiceAppliesEachFileOnce(t *testing.T) {
 }
 
 func TestMigrateBrokenFileRollsBack(t *testing.T) {
-	pool := emptyDatabase(t)
+	pool := testutil.EmptyDatabase(t)
 	ctx := context.Background()
 	files := sqlFiles(map[string]string{
 		"0001_good.sql": "CREATE TABLE good (id int)",
@@ -207,7 +153,7 @@ func TestMigrateBrokenFileRollsBack(t *testing.T) {
 }
 
 func TestConcurrentRunnersApplyEachFileOnce(t *testing.T) {
-	pool := emptyDatabase(t)
+	pool := testutil.EmptyDatabase(t)
 	ctx := context.Background()
 	files := sqlFiles(map[string]string{
 		"0001_hits.sql": "CREATE TABLE hits (n int)",
